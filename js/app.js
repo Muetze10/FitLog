@@ -9,12 +9,14 @@ import { renderPlans, renderPlanDetail, renderPlanEditor } from "./views/plans.j
 import { renderExercises, renderExerciseDetail } from "./views/exercises.js";
 import { renderHistory, renderWorkoutDetail } from "./views/history.js";
 import { renderProgress } from "./views/progress.js";
+import { renderPanel } from "./views/panel.js";
 import { renderSettings } from "./views/settings.js";
 import { icon } from "./ui.js";
 
 const ROUTES = [
   { pattern: /^\/?$/, render: renderHome, tab: "home" },
   { pattern: /^\/training$/, render: renderWorkout, tab: null },
+  { pattern: /^\/panel$/, render: renderPanel, tab: null },
   { pattern: /^\/plaene$/, render: renderPlans, tab: "plaene" },
   { pattern: /^\/plan-neu$/, render: (ctx) => renderPlanEditor(ctx, {}), tab: "plaene" },
   { pattern: /^\/plan\/([^/]+)\/bearbeiten$/, render: (ctx, m) => renderPlanEditor(ctx, { id: m[1] }), tab: "plaene" },

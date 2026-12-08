@@ -4,8 +4,8 @@
 // ============================================================
 
 import * as store from "../store.js";
-import { exerciseHistory, workoutVolume } from "../core/stats.js";
-import { formatDate, formatVolume, formatWeight } from "../core/format.js";
+import { exerciseHistory, lastCompletedSet, workoutVolume } from "../core/stats.js";
+import { formatDate, formatDayLabel, formatVolume, formatWeight } from "../core/format.js";
 import { muscleLabel } from "../core/validation.js";
 import { esc, icon } from "../ui.js";
 
@@ -115,6 +115,31 @@ function sparkline(rows, metric = "e1rm") {
   </svg>`;
 }
 
+/** Kleine Trendlinie für die kompakte Übungsübersicht. */
+function miniSparkline(rows, metric = "e1rm") {
+  const W = 140;
+  const H = 34;
+  const isReps = metric === "reps";
+  const values = (rows || []).map((r) => (isReps ? r.bestReps : r.bestOneRM));
+  const last = values[values.length - 1] ?? 0;
+  if (values.length < 2) {
+    return `<svg class="ex-spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="Trend">
+      <circle cx="${W / 2}" cy="${H / 2}" r="3.5" fill="var(--accent)" />
+      <text x="${W / 2}" y="${H - 2}" text-anchor="middle" class="spark-label">${esc(isReps ? `${last} Wdh` : `${formatWeight(last)} kg`)}</text>
+    </svg>`;
+  }
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = Math.max(1, max - min);
+  const X = (i) => 4 + (W - 8) * (i / (values.length - 1));
+  const Y = (v) => H - 5 - (H - 12) * ((v - min) / span);
+  const d = values.map((v, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
+  return `<svg class="ex-spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="Trend">
+    <path d="${d}" class="ex-spark-line" />
+    <circle cx="${X(values.length - 1).toFixed(1)}" cy="${Y(last).toFixed(1)}" r="3" fill="var(--accent)" />
+  </svg>`;
+}
+
 export async function renderProgress(ctx) {
   ctx.setTitle("Fortschritt");
   const [workouts, exercises] = await Promise.all([store.listWorkouts(), store.listExercises()]);
@@ -155,8 +180,6 @@ export async function renderProgress(ctx) {
   ].filter((id) => !isCardioExercise(id)); // Cardio zählt nicht als Gewichtsverlauf
   const historyById = new Map();
   for (const id of trainedIds) historyById.set(id, exerciseHistory(finished, id));
-  const series = [...historyById.entries()].sort((a, b) => b[1].length - a[1].length);
-
   const improvements = [];
   for (const [id, rows] of historyById) {
     const recent = rows.filter((r) => new Date(r.date).getTime() >= windowStart);
@@ -178,6 +201,107 @@ export async function renderProgress(ctx) {
   }
   improvements.sort((a, b) => b.delta - a.delta);
   const top = improvements.slice(0, 5);
+
+  // ---- Übungsstatistik: jede Übung einzeln, kompakt und aufklappbar #####
+  const statEntries = exercises
+    .filter((e) => !isCardioExercise(e.id))
+    .map((e) => {
+      const rows = exerciseHistory(finished, e.id);
+      const body = e.equipment === "koerpergewicht";
+      const weeks = weeklyAggregates(rows);
+      const first = weeks[0];
+      const last = weeks[weeks.length - 1];
+      const lastRow = rows[rows.length - 1];
+      const delta = weeks.length >= 2 ? (body ? last.bestReps - first.bestReps : last.bestOneRM - first.bestOneRM) : null;
+      return {
+        id: e.id,
+        name: e.name,
+        muscle: e.muscle,
+        equipment: e.equipment,
+        rows,
+        body,
+        weeks,
+        delta,
+        trained: rows.length > 0,
+        lastRow,
+        lastWeek: last,
+        firstWeek: first,
+      };
+    })
+    .sort((a, b) => {
+      if (a.trained !== b.trained) return a.trained ? -1 : 1;
+      if (a.trained) {
+        const byDate = new Date(b.lastRow.date) - new Date(a.lastRow.date);
+        if (byDate) return byDate;
+      }
+      return a.name.localeCompare(b.name, "de");
+    });
+
+  /** Fortschritts-Plakette: Steigerung über den Wochen-Schnitt. */
+  const trendBadge = (entry) => {
+    if (!entry.trained) return "";
+    if (entry.weeks.length < 2 || entry.delta === null) return `<span class="ex-stat-badge is-new">neu</span>`;
+    const unit = entry.body ? "Wdh" : "kg";
+    const value = entry.body ? String(Math.round(entry.delta)) : formatWeight(entry.delta);
+    if (entry.delta > 0) return `<span class="ex-stat-badge is-up">+${esc(value)} ${unit}</span>`;
+    if (entry.delta < 0) return `<span class="ex-stat-badge is-down">${esc(value)} ${unit}</span>`;
+    return `<span class="ex-stat-badge">±0 ${unit}</span>`;
+  };
+
+  const statMeta = (entry) => {
+    if (entry.body) {
+      return `${entry.rows.length} ${entry.rows.length === 1 ? "Training" : "Trainings"} · ${entry.firstWeek.bestReps} → ${entry.lastWeek.bestReps} Wdh${
+        entry.lastWeek.grade != null && entry.lastWeek.grade !== "" ? ` (Stufe ${esc(entry.lastWeek.grade)})` : ""
+      }`;
+    }
+    const rise = entry.lastWeek.bestOneRM - entry.firstWeek.bestOneRM;
+    return `${entry.rows.length} ${entry.rows.length === 1 ? "Training" : "Trainings"} · ${esc(formatWeight(entry.firstWeek.bestWeight))} → ${esc(
+      formatWeight(entry.lastWeek.bestWeight)
+    )} kg${rise > 0 ? ` · e1RM +${esc(formatWeight(rise))} kg` : ""}`;
+  };
+
+  const statEntry = (entry) => {
+    const last = entry.lastRow;
+    // Angezeigt wird die letzte Wiederholung des letzten Satzes (nicht der
+    // schwerste Satz der Einheit) – passend zum „zuletzt <Datum>" daneben.
+    const lastSet = lastCompletedSet(entry.rows) || last;
+    const value = entry.body
+      ? `${Number(lastSet?.reps) || last?.bestReps || 0} Wdh`
+      : `${esc(formatWeight(Number(lastSet?.weight) || last?.bestWeight || 0))} kg${
+          Number(lastSet?.reps) || last?.bestReps ? ` × ${Number(lastSet?.reps) || last.bestReps}` : ""
+        }`;
+    return `<details class="ex-stat" data-ex-stat data-name="${esc(entry.name.toLowerCase())}" data-muscle="${esc(
+      muscleLabel(entry.muscle).toLowerCase()
+    )}" data-trained="${entry.trained ? 1 : 0}" data-body="${entry.body ? 1 : 0}">
+      <summary>
+        <div class="ex-stat-top">
+          <strong>${esc(entry.name)}</strong>
+          ${trendBadge(entry)}
+          <span class="ex-stat-chev">${icon("chevron")}</span>
+        </div>
+        <div class="ex-stat-info">
+          <span class="muted">${esc(muscleLabel(entry.muscle))}${entry.trained ? ` · zuletzt ${esc(formatDayLabel(last.date))}` : " · noch keine Daten"}</span>
+          ${entry.trained ? `<strong class="mono">${value}</strong>` : ""}
+        </div>
+        ${
+          entry.trained
+            ? `<div class="ex-stat-trend">${miniSparkline(entry.rows, entry.body ? "reps" : "e1rm")}<span class="ex-stat-meta">${
+                entry.body ? `${entry.rows.length}×` : `e1RM ${esc(formatWeight(last.bestOneRM))} kg`
+              }</span></div>`
+            : ""
+        }
+      </summary>
+      ${
+        entry.trained
+          ? `<div class="ex-stat-detail">
+              ${sparkline(entry.rows, entry.body ? "reps" : "e1rm")}
+              <p class="hint">${statMeta(entry)}</p>
+              <a class="link" href="#/uebung/${esc(entry.id)}">Übung öffnen →</a>
+            </div>`
+          : `<div class="ex-stat-detail"><p class="empty">Noch keine Daten. Sobald du diese Übung trainierst, erscheint hier der Verlauf.</p><a class="link" href="#/uebung/${esc(entry.id)}">Übung öffnen →</a></div>`
+      }
+    </details>`;
+  };
 
   // ---- Muskelverteilung / Cardio der letzten 30 Tage #####################
   const month = new Date(Date.now() - 30 * DAY).toISOString();
@@ -236,42 +360,30 @@ export async function renderProgress(ctx) {
     }
     </section>
 
-    <section>
-      <div class="section-head"><h3>Übungsverlauf</h3><small class="muted">je Übung, e1RM bzw. Wdh</small></div>
-      ${series.length
-        ? `<div class="chart-list">${series
-            .map(([id, rows]) => {
-              const info = byId.get(id);
-              const body = info?.equipment === "koerpergewicht";
-              // Wochen-Schnitt: Steigerung über Kalenderwochen, unabhängig davon,
-              // wie viele Sätze ein einzelnes Training hatte.
-              const weeks = weeklyAggregates(rows);
-              const wFirst = weeks[0];
-              const wLast = weeks[weeks.length - 1];
-              // Kennzahl-Zeile unter der Kurve: Entwicklung der Übung auf einen Blick.
-              let meta;
-              if (body) {
-                meta = `${rows.length} ${rows.length === 1 ? "Training" : "Trainings"} · ${wFirst.bestReps} → ${wLast.bestReps} Wdh${
-                  wLast.grade != null && wLast.grade !== "" ? ` (Stufe ${esc(wLast.grade)})` : ""
-                }`;
-              } else {
-                const rise = wLast.bestOneRM - wFirst.bestOneRM;
-                meta = `${rows.length} ${rows.length === 1 ? "Training" : "Trainings"} · ${esc(formatWeight(wFirst.bestWeight))} → ${esc(
-                  formatWeight(wLast.bestWeight)
-                )} kg${rise > 0 ? ` · e1RM +${esc(formatWeight(rise))} kg` : ""}`;
-              }
-              return `<article class="card chart-card">
-                <div class="card-head">
-                  <h3><a class="plain-link" href="#/uebung/${esc(id)}">${esc(info?.name || id)}</a></h3>
-                  <small class="muted">${esc(muscleLabel(info?.muscle || ""))}</small>
-                </div>
-                ${sparkline(rows, body ? "reps" : "e1rm")}
-                <p class="hint">${meta}</p>
-              </article>`;
-            })
-            .join("")}</div>`
-        : `<p class="empty">Sobald du Übungen trainierst, siehst du hier den Verlauf jeder Übung.</p>`}
-      <p class="hint">Punkt berühren zeigt Datum und Ausführung. Die Steigerung zählt den besten Wert je Kalenderwoche – die Anzahl der Sätze spielt keine Rolle.</p>
+    <section class="ex-stats-section">
+      <div class="section-head">
+        <h3>Übungsstatistik</h3>
+        <small class="muted" id="stat-count"></small>
+      </div>
+      <label class="search-field">
+        ${icon("search")}
+        <input class="input" id="stat-search" type="search" placeholder="Übung suchen…" autocomplete="off" />
+      </label>
+      <div class="chip-row" id="stat-kind">
+        <button class="chip is-active" type="button" data-kind="all">Alle</button>
+        <button class="chip" type="button" data-kind="weight">Kraft</button>
+        <button class="chip" type="button" data-kind="body">Körpergewicht</button>
+      </div>
+      <label class="stat-toggle">
+        <input type="checkbox" id="stat-show-all" />
+        <span>Auch ungeübte Übungen anzeigen</span>
+      </label>
+
+      <div class="ex-stat-list" id="stat-list">
+        ${statEntries.map(statEntry).join("")}
+      </div>
+      <p class="empty" id="stat-empty" hidden>Keine Übung gefunden.</p>
+      <p class="hint">Tippe eine Übung an, um ihren Verlauf zu sehen. Die Steigerung zählt den besten Wert je Kalenderwoche – die Anzahl der Sätze spielt keine Rolle.</p>
     </section>
 
     <section>
@@ -302,6 +414,42 @@ export async function renderProgress(ctx) {
 
     <p class="hint">${icon("flame")} Alle Werte bleiben auf deinem Gerät.</p>
   `;
+
+  // ---- Filter der Übungsstatistik ########################################
+  const statCards = [...root.querySelectorAll("[data-ex-stat]")];
+  const statSearch = root.querySelector("#stat-search");
+  const statAll = root.querySelector("#stat-show-all");
+  const statCount = root.querySelector("#stat-count");
+  const statEmpty = root.querySelector("#stat-empty");
+  let statKind = "all";
+
+  const applyStatFilter = () => {
+    const q = statSearch.value.trim().toLowerCase();
+    const showAll = statAll.checked;
+    let visible = 0;
+    for (const card of statCards) {
+      const trained = card.dataset.trained === "1";
+      const body = card.dataset.body === "1";
+      const kindOk = statKind === "all" || (statKind === "body" ? body : !body);
+      const queryOk = !q || card.dataset.name.includes(q) || card.dataset.muscle.includes(q);
+      const ok = (showAll || trained) && kindOk && queryOk;
+      card.hidden = !ok;
+      if (ok) visible++;
+    }
+    statCount.textContent = `${visible} ${visible === 1 ? "Übung" : "Übungen"}`;
+    statEmpty.hidden = visible > 0;
+  };
+
+  statSearch.addEventListener("input", applyStatFilter);
+  statAll.addEventListener("change", applyStatFilter);
+  root.querySelector("#stat-kind").addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-kind]");
+    if (!chip) return;
+    statKind = chip.dataset.kind;
+    root.querySelectorAll("#stat-kind .chip").forEach((c) => c.classList.toggle("is-active", c === chip));
+    applyStatFilter();
+  });
+  applyStatFilter();
 
   return root;
 }

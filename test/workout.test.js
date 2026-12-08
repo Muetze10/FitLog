@@ -183,13 +183,33 @@ test("suggestNextSet nutzt den letzten Verlauf", () => {
   assert.deepEqual(suggestNextSet(history, 8), { weight: 85, reps: 6 });
 });
 
-test("nextSetSuggestion: letzter Satz vor Plan-Ziel vor Historie", () => {
+test("nextSetSuggestion: letzter Satz vor Historie vor Plan-Ziel", () => {
   const ex = { sets: [], targetWeight: 71, targetRepsMin: 8 };
-  assert.deepEqual(nextSetSuggestion(ex, [{ bestWeight: 65, bestReps: 10 }]), { weight: 71, reps: 8 });
+  // Die Historie schlägt das Plan-Ziel: die Reihen füllen sich mit dem
+  // zuletzt trainierten Gewicht.
+  assert.deepEqual(nextSetSuggestion(ex, [{ bestWeight: 65, bestReps: 10 }]), { weight: 65, reps: 10 });
   ex.sets.push({ weight: 71, reps: 9, done: true });
   assert.deepEqual(nextSetSuggestion(ex, [{ bestWeight: 65, bestReps: 10 }]), { weight: 71, reps: 9 });
   assert.deepEqual(nextSetSuggestion({ sets: [] }, [{ bestWeight: 50, bestReps: 12 }]), { weight: 50, reps: 12 });
+  // Ohne Historie gilt das Plan-Ziel, sonst der Fallback.
+  assert.deepEqual(nextSetSuggestion({ sets: [], targetWeight: 71, targetRepsMin: 8 }, []), { weight: 71, reps: 8 });
   assert.deepEqual(nextSetSuggestion({ sets: [] }, []), { weight: 0, reps: 8 });
+});
+
+test("suggestNextSet/nextSetSuggestion: letzter Satz statt schwerstem Satz", () => {
+  const history = [
+    {
+      bestWeight: 80,
+      bestReps: 5,
+      sets: [
+        { weight: 80, reps: 5, done: true },
+        { weight: 75, reps: 8, done: true },
+        { weight: 70, reps: 10, done: true },
+      ],
+    },
+  ];
+  assert.deepEqual(suggestNextSet(history, 8), { weight: 70, reps: 10 });
+  assert.deepEqual(nextSetSuggestion({ sets: [] }, history), { weight: 70, reps: 10 });
 });
 
 test("nextSetSuggestion: letzter abgeschlossener Satz schlägt offene Reihen", () => {
@@ -235,6 +255,25 @@ test("syncOpenSetWeights: ohne Basis-Gewicht keine Änderung", () => {
   assert.deepEqual(syncOpenSetWeights(ex, { weight: 0, reps: 0, done: true }), []);
   assert.deepEqual(syncOpenSetWeights(ex, null), []);
   assert.equal(ex.sets[0].weight, 40);
+});
+
+test("syncOpenSetWeights: Reihen auf dem Anfangsgewicht erben das neue Gewicht", () => {
+  // Plan-Ziel 60 kg, vorbefüllt mit dem zuletzt gefahrenen 65 kg.
+  const ex = {
+    targetWeight: 60,
+    startWeight: 65,
+    sets: [
+      { weight: 65, reps: 0, done: false },
+      { weight: 65, reps: 0, done: false },
+    ],
+  };
+  ex.sets[0] = { weight: 70, reps: 8, done: true };
+  assert.deepEqual(syncOpenSetWeights(ex, ex.sets[0]), [1]);
+  assert.equal(ex.sets[1].weight, 70);
+  // Bewusst individuell gesetzte Reihen bleiben unangetastet.
+  ex.sets.push({ weight: 55, reps: 0, done: false });
+  assert.deepEqual(syncOpenSetWeights(ex, ex.sets[0]), []);
+  assert.equal(ex.sets[2].weight, 55);
 });
 
 test("addSet und updateSet vertragen Cardio-Dauer und BPM", () => {

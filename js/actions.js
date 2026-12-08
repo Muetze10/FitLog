@@ -4,6 +4,7 @@
 
 import * as store from "./store.js";
 import { createWorkout } from "./core/workout.js";
+import { exerciseHistory, lastCompletedSet } from "./core/stats.js";
 import { normalizeBlock } from "./core/blocks.js";
 
 /** Startet ein leeres Training und öffnet die Trainingsansicht. */
@@ -25,7 +26,7 @@ export async function startPlan(planId) {
     location.hash = "#/training";
     return null;
   }
-  const plans = await store.listPlans();
+  const [plans, finishedWorkouts] = await Promise.all([store.listPlans(), store.listWorkouts()]);
   const plan = plans.find((p) => p.id === planId);
   if (!plan) return null;
   const workout = createWorkout({
@@ -41,8 +42,17 @@ export async function startPlan(planId) {
   for (const entry of workout.exercises) {
     if (entry.type === "cardio") continue;
     const count = Math.max(1, Math.round(Number(entry.targetSets) || 1));
+    // Vorausfüllung: zuletzt gefahrenes Gewicht (letzte Wiederholung des
+    // letzten Satzes), sonst das Ziel-Gewicht aus dem Plan.
+    const last = lastCompletedSet(exerciseHistory(finishedWorkouts, entry.exerciseId));
+    const trained = Number(last?.weight) || 0;
+    const base = trained > 0 ? trained : Math.max(0, Number(entry.targetWeight) || 0);
+    entry.startWeight = base;
     for (let i = 0; i < count; i++) {
-      entry.sets.push({ weight: Math.max(0, Number(entry.targetWeight) || 0), reps: 0, done: false });
+      const set = { weight: base, reps: 0, done: false };
+      // Körpergewicht: Stufe des letzten Satzes übernehmen.
+      if (last?.grade !== undefined && last.grade !== null) set.grade = last.grade;
+      entry.sets.push(set);
     }
   }
   store.setActiveWorkout(workout);

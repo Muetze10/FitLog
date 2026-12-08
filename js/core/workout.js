@@ -3,6 +3,7 @@
 // ============================================================
 
 import { parseOptionalNumber, normalizeSetup, normalizeBlock } from "./blocks.js";
+import { lastCompletedSet } from "./stats.js";
 
 /**
  * Erzeugt ein neues, leeres Training (optional aus einem Plan).
@@ -124,14 +125,17 @@ export function finishWorkout(workout, now = new Date()) {
 }
 
 /**
- * Vorschlag für den nächsten Satz einer Übung: letztes Gewicht und
- * Wiederholungen aus früheren Trainings. `history` ist exerciseHistory()
- * (aufsteigend sortiert).
+ * Vorschlag für den nächsten Satz einer Übung: das Gewicht der letzten
+ * Wiederholung des letzten Satzes aus früheren Trainings (nicht der schwerste
+ * Satz). `history` ist exerciseHistory() (aufsteigend sortiert).
  */
 export function suggestNextSet(history, fallbackReps = 8) {
   const last = history?.[history.length - 1];
   if (!last) return { weight: 0, reps: fallbackReps };
-  return { weight: last.bestWeight, reps: last.bestReps || fallbackReps };
+  const set = lastCompletedSet(history);
+  const weight = Number(set ? set.weight : last.bestWeight) || 0;
+  const reps = Number(set ? set.reps : last.bestReps) || fallbackReps;
+  return { weight, reps };
 }
 
 /**
@@ -139,8 +143,9 @@ export function suggestNextSet(history, fallbackReps = 8) {
  * 1. letzter ABGESCHLOSSENER Satz dieses Trainings (sein Gewicht wurde
  *    bewusst gewählt und ist damit das aktuellste „letzte Gewicht"),
  * 2. letzte offene, vorbefüllte Reihe (z. B. aus dem Plan),
- * 3. Ziel-Gewicht aus dem Plan (targetWeight),
- * 4. Historie, sonst Fallback.
+ * 3. zuletzt gefahrenes Gewicht aus der Historie,
+ * 4. Ziel-Gewicht aus dem Plan (targetWeight),
+ * 5. sonst Fallback.
  */
 export function nextSetSuggestion(ex, history = [], fallbackReps = 8) {
   const sets = ex?.sets || [];
@@ -157,15 +162,21 @@ export function nextSetSuggestion(ex, history = [], fallbackReps = 8) {
       return { weight: Number(s.weight) || 0, reps: Number(s.reps) || ex?.targetRepsMin || fallbackReps };
     }
   }
+  // Historie vor dem Plan-Ziel: die Reihe füllt sich mit dem Wert, der zuletzt
+  // wirklich trainiert wurde (letzte Wiederholung des letzten Satzes).
+  const fromHistory = suggestNextSet(history, 0);
+  if (fromHistory.weight > 0) {
+    return { weight: fromHistory.weight, reps: fromHistory.reps || ex?.targetRepsMin || fallbackReps };
+  }
   const targetWeight = Number(ex?.targetWeight) || 0;
   if (targetWeight > 0) return { weight: targetWeight, reps: ex?.targetRepsMin || fallbackReps };
-  return suggestNextSet(history, ex?.targetRepsMin || fallbackReps);
+  return { weight: 0, reps: fromHistory.reps || ex?.targetRepsMin || fallbackReps };
 }
 
 /**
  * Basis-Gewicht für noch offene Reihen übernehmen: Der zuletzt abgeschlossene
- * Satz gilt für alle offenen, unangetasteten Sätze (Vorausfüllung aus dem Plan
- * bzw. leere Felder) – die Anzahl der geplanten Sätze spielt keine Rolle.
+ * Satz gilt für alle offenen, unangetasteten Sätze (Vorausfüllung aus Historie
+ * bzw. Plan-Ziel bzw. leere Felder) – die Anzahl der geplanten Sätze spielt keine Rolle.
  * Benutzerdefinierte Werte in offenen Reihen bleiben unangetastet.
  * Rückgabe: Indizes der geänderten Reihen (für die Feld-Aktualisierung).
  */
@@ -174,11 +185,15 @@ export function syncOpenSetWeights(ex, baseSet) {
   const base = Number(baseSet?.weight) || 0;
   if (!(base > 0)) return [];
   const targetWeight = Number(ex?.targetWeight) || 0;
+  // Anfangsgewicht der Reihen: Vorausfüllung aus Historie (bzw. Plan-Ziel).
+  // Reihen, die noch darauf stehen, gelten als unangetastet.
+  const startWeight = Number(ex?.startWeight) || 0;
   const changed = [];
   sets.forEach((s, i) => {
     if (s.done) return;
     const weight = Number(s.weight) || 0;
-    const untouched = weight === 0 || (targetWeight > 0 && weight === targetWeight);
+    const untouched =
+      weight === 0 || (startWeight > 0 && weight === startWeight) || (targetWeight > 0 && weight === targetWeight);
     if (untouched && (Number(s.reps) || 0) === 0) {
       s.weight = base;
       changed.push(i);

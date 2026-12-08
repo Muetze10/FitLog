@@ -25,10 +25,11 @@ import {
   parseOptionalNumber,
   setupSummary,
 } from "../core/blocks.js";
-import { estimatedOneRM, exerciseHistory, workoutVolume, workoutSetCount } from "../core/stats.js";
+import { estimatedOneRM, exerciseHistory, lastCompletedSet, workoutVolume, workoutSetCount } from "../core/stats.js";
 import { formatDayLabel, formatDuration, formatWeight, formatVolume } from "../core/format.js";
 import { muscleLabel } from "../core/validation.js";
 import { confirmDialog, exercisePicker, openModal, onResult, icon, esc, toast } from "../ui.js";
+import { ensureRestTimer, setRestPrefs, skipRest, startRest } from "../rest.js";
 
 function parseNumber(value) {
   const n = Number(String(value ?? "").replace(",", "."));
@@ -44,89 +45,6 @@ function setupValue(setup, key) {
   return v === null || v === undefined ? "" : formatSetupNum(v);
 }
 
-// Pause: Endzeitpunkt (Epoch ms) statt Zähler – so läuft sie korrekt weiter,
-// wenn die App-Sicht wechselt, im Hintergrund gedrosselt wird oder gezeichnet
-// wird, während sie läuft.
-let restEndsAt = 0;
-
-// ---- Pausen-Benachrichtigung: der Countdown läuft als Push weiter ----------
-
-const REST_NOTIFICATION_TAG = "fitlog-rest";
-
-function restNotificationRegistration() {
-  return navigator.serviceWorker?.getRegistration?.() ?? null;
-}
-
-/** Erst beim ersten Rest-Start nach Erlaubnis fragen (User-Geste nötig). */
-async function ensureNotificationPermission() {
-  if (!("Notification" in window) || Notification.permission === "denied") return false;
-  if (Notification.permission === "default") {
-    try {
-      if ((await Notification.requestPermission()) !== "granted") return false;
-    } catch {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** Lässt die Pausen-Notification mitlaufen (gleicher Tag = ersetzt die alte). */
-async function showRestNotification(body, { final = false } = {}) {
-  if (!("Notification" in window) || Notification.permission !== "granted") return;
-  try {
-    const reg = await restNotificationRegistration();
-    await reg?.showNotification?.("FitLog – Pause", {
-      tag: REST_NOTIFICATION_TAG,
-      renotify: true,
-      requireInteraction: false,
-      silent: !final,
-      vibrate: final && restPrefs.vibrate ? [300] : undefined,
-      body,
-      icon: "./icons/icon-192.png",
-    });
-  } catch {
-    /* Benachrichtigungen nicht verfügbar – In-App-Timer läuft trotzdem */
-  }
-}
-
-async function closeRestNotifications() {
-  try {
-    const reg = await restNotificationRegistration();
-    const notes = await reg?.getNotifications?.({ tag: REST_NOTIFICATION_TAG });
-    notes?.forEach((n) => n.close());
-  } catch {
-    /* egal */
-  }
-}
-
-/** Countdown als Benachrichtigung mitlaufen lassen – auch ohne sichtbare App. */
-let restNotify = null; // { endAt, timerId, done }
-// Trainings-Einstellungen (werden beim Rendern aus den Einstellungen geladen).
-let restPrefs = { notify: true, vibrate: true };
-
-function stopRestNotifications() {
-  if (restNotify?.timerId) clearInterval(restNotify.timerId);
-  restNotify = null;
-}
-
-function startRestNotifications(seconds) {
-  if (!restPrefs.notify) return;
-  if (!("Notification" in window) || Notification.permission !== "granted") return;
-  stopRestNotifications();
-  const entry = { endAt: Date.now() + seconds * 1000, done: false, timerId: null };
-  entry.timerId = setInterval(() => {
-    const left = Math.ceil((entry.endAt - Date.now()) / 1000);
-    if (left <= 0) {
-      entry.done = true;
-      clearInterval(entry.timerId);
-      showRestNotification("Pause vorbei – nächster Satz", { final: true });
-    } else {
-      showRestNotification(`Noch ${formatDuration(left)}`);
-    }
-  }, 1000);
-  restNotify = entry;
-}
-
 export async function renderWorkout(ctx) {
   ctx.setTitle("Training");
   let workout = store.getActiveWorkout();
@@ -140,7 +58,7 @@ export async function renderWorkout(ctx) {
       store.getSetting("restNotifyEnabled", true),
       store.getSetting("vibrateEnabled", true),
     ]);
-  restPrefs = { notify: restNotifyEnabled !== false, vibrate: vibrateEnabled !== false };
+  setRestPrefs({ notify: restNotifyEnabled !== false, vibrate: vibrateEnabled !== false });
   const settings = {
     defaultRestSec: Number(defaultRestSec) > 0 ? Number(defaultRestSec) : 0,
     bumpStepKg: Number(bumpStepKg) > 0 ? Number(bumpStepKg) : 2.5,
@@ -172,25 +90,8 @@ export async function renderWorkout(ctx) {
     return root;
   }
 
-  let rest = null; // { endAt: ms }
   let tick = null;
   let cardioRun = null; // { exerciseId, startAt: ms }
-
-  function remainingRest() {
-    if (!restEndsAt) return 0;
-    return Math.max(0, Math.ceil((restEndsAt - Date.now()) / 1000));
-  }
-
-  function startRest(seconds) {
-    if (!seconds || seconds <= 0) return;
-    restEndsAt = Date.now() + seconds * 1000;
-    updateTick();
-    // Countdown auch als Benachrichtigung mitlaufen lassen (Erlaubnis beim
-    // ersten Rest-Start per User-Geste einholen).
-    ensureNotificationPermission().then((granted) => {
-      if (granted) startRestNotifications(seconds);
-    });
-  }
 
   function updateTick() {
     const elapsed = Math.max(0, Math.floor((Date.now() - new Date(workout.startedAt).getTime()) / 1000));
@@ -200,23 +101,6 @@ export async function renderWorkout(ctx) {
     if (cardioRun) {
       const cardioEl = root.querySelector("#cardio-time");
       if (cardioEl) cardioEl.textContent = formatDuration(Math.floor((Date.now() - cardioRun.startAt) / 1000));
-    }
-
-    const bar = root.querySelector("#rest-bar");
-    const left = remainingRest();
-    if (bar) {
-      if (left > 0) {
-        bar.hidden = false;
-        const label = bar.querySelector("#rest-time");
-        if (label) label.textContent = formatDuration(left);
-      } else {
-        bar.hidden = true;
-        if (restEndsAt) {
-          restEndsAt = 0;
-          toast("Pause vorbei – nächster Satz");
-          try { if (restPrefs.vibrate) navigator.vibrate?.(300); } catch { /* nicht unterstützt */ }
-        }
-      }
     }
   }
 
@@ -253,22 +137,24 @@ export async function renderWorkout(ctx) {
     const history = exerciseHistoryFor(ex.exerciseId);
     const last = history[history.length - 1];
     if (!last) return "";
+    // Gewertet wird die letzte Wiederholung des letzten Satzes – nicht der
+    // schwerste Satz der Einheit.
+    const set = lastCompletedSet(history);
     // Körpergewicht-Übungen: Wiederholungen (+ Stufe) statt "0 kg".
     if (byId.get(ex.exerciseId)?.equipment === "koerpergewicht") {
-      const best = last.sets.reduce((b, s) => (!b || s.reps > b.reps ? s : b), null);
-      const grade = best?.grade != null ? ` (Stufe ${best.grade})` : "";
-      return `<div class="cw-line" title="Letzte Ausführung">${icon("history", "icon")} Letztes Mal: <strong>${last.bestReps} Wdh${esc(grade)}</strong> <span class="muted">${esc(formatDayLabel(last.date))}</span></div>`;
+      const grade = set?.grade != null ? ` (Stufe ${set.grade})` : "";
+      const reps = Number(set?.reps) || last.bestReps;
+      return `<div class="cw-line" title="Letzte Ausführung">${icon("history", "icon")} Letztes Mal: <strong>${reps} Wdh${esc(grade)}</strong> <span class="muted">${esc(formatDayLabel(last.date))}</span></div>`;
     }
-    const weight = formatWeight(last.bestWeight);
-    const reps = last.bestReps ? ` × ${last.bestReps}` : "";
-    return `<div class="cw-line" title="Letzte Ausführung">${icon("history", "icon")} Letztes Gewicht: <strong>${esc(weight)} kg${esc(reps)}</strong> <span class="muted">${esc(formatDayLabel(last.date))}</span></div>`;
+    const weight = formatWeight(Number(set?.weight) || last.bestWeight);
+    const reps = Number(set?.reps) || last.bestReps;
+    return `<div class="cw-line" title="Letzte Ausführung">${icon("history", "icon")} Letztes Gewicht: <strong>${esc(weight)} kg${reps ? ` × ${reps}` : ""}</strong> <span class="muted">${esc(formatDayLabel(last.date))}</span></div>`;
   }
 
   function planSetupLine(ex) {
     const setup = setupSummary(ex);
-    const target = ex.targetWeight > 0 ? `Ziel-Gewicht ${formatWeight(ex.targetWeight)} kg` : "";
-    if (!setup && !target) return "";
-    return `<div class="cw-line" title="Einstellungen aus dem Plan">${icon("plan", "icon")} ${esc([setup, target].filter(Boolean).join(" · "))}</div>`;
+    if (!setup) return "";
+    return `<div class="cw-line" title="Einstellungen aus dem Plan">${icon("plan", "icon")} ${esc(setup)}</div>`;
   }
 
   function save() {
@@ -346,7 +232,10 @@ export async function renderWorkout(ctx) {
           <div class="elapsed mono" id="elapsed">0:00</div>
           <p class="muted" id="workout-summary">${totalSets} ${totalSets === 1 ? "Satz" : "Sätze"} · ${formatVolume(workoutVolume(workout))}</p>
         </div>
-        <button class="btn btn-primary" id="finish">Beenden</button>
+        <div class="workout-head-actions">
+          <a class="icon-btn" href="#/panel" aria-label="Panel-Ansicht" title="Panel-Ansicht">${icon("panel")}</a>
+          <button class="btn btn-primary" id="finish">Beenden</button>
+        </div>
       </section>
 
       <section class="exercise-stack">
@@ -381,12 +270,6 @@ export async function renderWorkout(ctx) {
 
       <button class="btn btn-ghost btn-block" id="add-exercise">${icon("plus")} Übung hinzufügen</button>
 
-      <div class="rest-timer" id="rest-bar" hidden>
-        <span>${icon("clock")} Pause</span>
-        <strong class="mono" id="rest-time">0:00</strong>
-        <button class="btn btn-ghost btn-sm" id="rest-add">+30 s</button>
-        <button class="btn btn-ghost btn-sm" id="rest-skip">Überspringen</button>
-      </div>
     `;
 
     root.querySelector("#elapsed").textContent = formatDuration(
@@ -395,13 +278,6 @@ export async function renderWorkout(ctx) {
 
     root.querySelector("#finish").addEventListener("click", onFinish);
     root.querySelector("#add-exercise").addEventListener("click", onAddExercise);
-    root.querySelector("#rest-add")?.addEventListener("click", () => startRest(remainingRest() + 30));
-    root.querySelector("#rest-skip")?.addEventListener("click", () => {
-      restEndsAt = 0;
-      root.querySelector("#rest-bar").hidden = true;
-      stopRestNotifications();
-      closeRestNotifications();
-    });
 
     root.querySelectorAll(".exercise-card").forEach((card) => {
       const exerciseId = card.dataset.ex;
@@ -420,8 +296,8 @@ export async function renderWorkout(ctx) {
     const bodyweight = info?.equipment === "koerpergewicht";
     const weightLabel = bodyweight ? "Stufe" : "kg";
     return `
-      ${planSetupLine(ex)}
       ${lastWeightLine(ex)}
+      ${planSetupLine(ex)}
       <div class="set-table">
         <div class="set-header"><span>#</span><span>${weightLabel}</span><span></span><span>Wdh</span><span></span><span></span></div>
         ${ex.sets
@@ -494,12 +370,19 @@ export async function renderWorkout(ctx) {
   }
 
   function prefillFor(ex) {
-    const suggestion = nextSetSuggestion(ex, exerciseHistoryFor(ex.exerciseId), ex.targetRepsMin || 8);
+    const history = exerciseHistoryFor(ex.exerciseId);
+    const suggestion = nextSetSuggestion(ex, history, ex.targetRepsMin || 8);
     // Nach einem „Gewicht erhöhen"-Dialog schlägt die gestiegene Verbindung vor.
     if (ex.progressWeight && ex.progressWeight > 0) suggestion.weight = ex.progressWeight;
-    // Bei Bodyweight die letzte Stufe als Vorschlag übernehmen.
+    // Körpergewicht: letzte Stufe übernehmen – zuerst aus dem Training,
+    // sonst aus dem letzten Satz der Historie.
     const lastGrade = [...ex.sets].reverse().find((s) => s.grade !== undefined && s.grade !== null)?.grade;
-    if (lastGrade !== undefined) suggestion.grade = lastGrade;
+    if (lastGrade !== undefined) {
+      suggestion.grade = lastGrade;
+    } else {
+      const historyGrade = lastCompletedSet(history)?.grade;
+      if (historyGrade !== undefined && historyGrade !== null) suggestion.grade = historyGrade;
+    }
     return suggestion;
   }
 
@@ -719,6 +602,9 @@ export async function renderWorkout(ctx) {
       for (let i = 0; i < (entry?.targetSets || 3); i++) {
         addSet(workout, picked.id, { weight: prefillWeight, reps: 0, grade: bodyweight && fill?.grade != null ? fill.grade : null });
       }
+      // Anfangsgewicht merken: daran erkennt syncOpenSetWeights, welche Reihen
+      // noch unangetastet sind und das zuletzt gewählte Gewicht erben.
+      if (entry) entry.startWeight = prefillWeight;
     }
     save();
     draw();
@@ -734,9 +620,7 @@ export async function renderWorkout(ctx) {
       });
       if (ok) {
         store.clearActiveWorkout();
-        restEndsAt = 0;
-        stopRestNotifications();
-        closeRestNotifications();
+        skipRest();
         toast("Training verworfen");
         location.hash = "#/";
       }
@@ -772,9 +656,7 @@ export async function renderWorkout(ctx) {
     if (!action) return;
     if (action === "discard") {
       store.clearActiveWorkout();
-      restEndsAt = 0;
-      stopRestNotifications();
-      closeRestNotifications();
+      skipRest();
       toast("Training verworfen");
       location.hash = "#/";
       return;
@@ -785,9 +667,7 @@ export async function renderWorkout(ctx) {
     });
     await store.saveWorkout(finished);
     store.clearActiveWorkout();
-    restEndsAt = 0;
-    stopRestNotifications();
-    closeRestNotifications();
+    skipRest();
     toast("Training gespeichert");
     location.hash = `#/workout/${finished.id}`;
   }
@@ -796,6 +676,7 @@ export async function renderWorkout(ctx) {
     if (tick) clearInterval(tick);
   });
   tick = setInterval(updateTick, 1000);
+  ensureRestTimer({ large: false });
 
   draw();
   updateTick();

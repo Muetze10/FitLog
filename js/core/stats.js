@@ -93,6 +93,18 @@ export function exerciseHistory(workouts, exerciseId) {
   return rows.sort((a, b) => new Date(a.date) - new Date(b.date));
 }
 
+/**
+ * Letzter abgeschlossener Satz aus exerciseHistory(): die letzte Wiederholung
+ * des zuletzt gefahrenen Satzes – im Gegensatz zu bestSet() eben NICHT der
+ * schwerste Satz. Die Historie ist aufsteigend sortiert, die Sätze stehen in
+ * ihrer Originalreihenfolge.
+ */
+export function lastCompletedSet(history) {
+  const row = Array.isArray(history) ? history[history.length - 1] : null;
+  const sets = row?.sets || [];
+  return sets.length ? sets[sets.length - 1] : null;
+}
+
 /** Persönliche Rekorde je Übung: schwerster Satz + bestes geschätztes 1RM. */
 export function personalRecords(workouts) {
   const map = new Map();

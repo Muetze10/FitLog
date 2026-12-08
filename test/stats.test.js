@@ -4,6 +4,7 @@ import {
   bestSet,
   estimatedOneRM,
   exerciseHistory,
+  lastCompletedSet,
   personalRecords,
   setVolume,
   setsByMuscle,
@@ -89,6 +90,38 @@ test("exerciseHistory filtert Übungen und sortiert chronologisch", () => {
   assert.equal(history[1].workoutId, "w2");
   assert.equal(history[0].bestWeight, 85);
   assert.ok(history[0].volume > 0);
+});
+
+test("lastCompletedSet liefert die letzte Wiederholung des letzten Satzes", () => {
+  const workouts = [
+    makeWorkout({
+      id: "w2",
+      finishedAt: "2026-10-22T18:00:00.000Z",
+      exercises: [
+        {
+          exerciseId: "bank",
+          sets: [
+            { weight: 100, reps: 5, done: true },
+            { weight: 70, reps: 10, done: true },
+            { weight: 120, reps: 3, done: false },
+          ],
+        },
+      ],
+    }),
+    makeWorkout({
+      id: "w1",
+      finishedAt: "2026-10-20T18:00:00.000Z",
+      exercises: [{ exerciseId: "bank", sets: [{ weight: 90, reps: 6, done: true }] }],
+    }),
+  ];
+  const history = exerciseHistory(workouts, "bank");
+  // Der schwerste Satz (100 kg) zählt nicht – entscheidend ist der letzte
+  // abgeschlossene Satz; offene Sätze bleiben außen vor.
+  const last = lastCompletedSet(history);
+  assert.equal(last.weight, 70);
+  assert.equal(last.reps, 10);
+  assert.equal(lastCompletedSet([]), null);
+  assert.equal(lastCompletedSet([{ sets: [] }]), null);
 });
 
 test("personalRecords nimmt das beste geschätzte 1RM je Übung", () => {

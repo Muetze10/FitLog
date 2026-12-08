@@ -102,6 +102,19 @@ export async function renderSettings(ctx) {
     </section>
 
     <section class="card">
+      <h3>Samsung Seiten-Paneele</h3>
+      <p class="muted">FitLog hat eine eigene Panel-Seite: aktuelle Übung, große Satzeingabe und sichtbarer Pausen-Timer. Installiere sie als eigene App <strong>FitLog Panel</strong>, dann liegt sie als eigenes Symbol im Seiten-Paneel und öffnet direkt die Panel-Seite.</p>
+      <ol class="setup-steps">
+        <li><a class="link" href="./panel.html" target="_blank" rel="noopener">Panel-Seite öffnen</a> und im Browser-Menü <strong>App installieren</strong> bzw. <strong>Zum Startbildschirm hinzufügen</strong> wählen.</li>
+        <li>Einstellungen → <strong>Anzeige</strong> → <strong>Seiten-Paneele</strong> → <strong>Paneele</strong> → <strong>Bearbeiten</strong> → <strong>Apps</strong> → <strong>FitLog Panel</strong> hinzufügen.</li>
+        <li>Im Seiten-Paneel <strong>FitLog Panel</strong> antippen – die Panel-Seite startet direkt.</li>
+      </ol>
+      <a class="btn btn-primary btn-block" href="./panel.html" target="_blank" rel="noopener">${icon("panel")} Panel-Seite öffnen</a>
+      <a class="btn btn-ghost btn-block" href="#/panel">${icon("panel")} Panel in FitLog öffnen</a>
+      <p class="hint">Die eigene Seite eignet sich fürs Seiten-Paneel. Innerhalb der App wechselst du mit dem Panel-Symbol ohne Neuladen – der Pausen-Timer läuft dabei weiter. Die Ansicht lässt sich im Splitscreen oder als Vollbild nutzen; der Bildschirm bleibt wach, solange sie offen ist.</p>
+    </section>
+
+    <section class="card">
       <h3>Sicherung</h3>
       <p class="muted">Alle Daten liegen nur auf diesem Gerät. Exportiere regelmäßig eine Sicherung, bevor du den Browser-Speicher leerst oder das Handy wechselst.</p>
       <button class="btn btn-primary btn-block" id="export">${icon("download")} Sicherung exportieren</button>
@@ -119,7 +132,7 @@ export async function renderSettings(ctx) {
     <section class="card">
       <h3>Installation</h3>
       <p class="muted" id="sw-status">Offline-Status wird geprüft …</p>
-      <p class="muted">FitLog läuft als installierbare Web-App und funktioniert danach ohne Internet. Auf Android: Chrome-Menü → „Zum Startbildschirm hinzufügen" → „Installieren". Am Besten einmal kurz online laden, damit der Offline-Cache vorbereitet wird.</p>
+      <p class="muted">FitLog läuft als installierbare Web-App und funktioniert danach ohne Internet. Auf Android: Chrome-Menü → „Zum Startbildschirm hinzufügen" → „Installieren". Für das Samsung-Seitenpaneel gibt es zusätzlich die eigene App <strong>FitLog Panel</strong> (siehe oben). Am Besten einmal kurz online laden, damit der Offline-Cache vorbereitet wird.</p>
     </section>
 
     <section class="card">

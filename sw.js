@@ -3,16 +3,19 @@
 // WICHTIG: Bei jeder Änderung an Dateien CACHE_VERSION erhöhen!
 // ============================================================
 
-const CACHE_VERSION = "fitlog-v18";
+const CACHE_VERSION = "fitlog-v23";
 const ASSETS = [
   "./",
   "./index.html",
+  "./panel.html",
   "./style.css",
   "./manifest.webmanifest",
+  "./panel.webmanifest",
   "./js/app.js",
   "./js/db.js",
   "./js/store.js",
   "./js/ui.js",
+  "./js/rest.js",
   "./js/actions.js",
   "./js/core/format.js",
   "./js/core/stats.js",
@@ -20,6 +23,7 @@ const ASSETS = [
   "./js/core/blocks.js",
   "./js/core/validation.js",
   "./js/data/exercises.js",
+  "./js/data/exerciseInfo.js",
   "./js/data/plans.js",
   "./js/views/home.js",
   "./js/views/workout.js",
@@ -27,6 +31,7 @@ const ASSETS = [
   "./js/views/exercises.js",
   "./js/views/history.js",
   "./js/views/progress.js",
+  "./js/views/panel.js",
   "./js/views/settings.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

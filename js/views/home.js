@@ -54,7 +54,10 @@ export async function renderHome(ctx) {
                <span class="badge badge-live">aktiv</span>
              </div>
              <p class="muted">${esc(summaryLine(active))}</p>
-             <a class="btn btn-primary btn-block" href="#/training">Weitertrainieren</a>
+             <div class="row-actions">
+               <a class="btn btn-primary" href="#/training">Weitertrainieren</a>
+               <a class="btn btn-ghost" href="#/panel">${icon("panel")} Panel</a>
+             </div>
            </section>`
         : ""
     }

@@ -4,14 +4,24 @@
   "description": "Krafttrainingstagebuch für Fortschritt, Pläne und Übungen. Offline, ohne Konto.",
   "lang": "de",
   "dir": "ltr",
+  "id": "./index.html",
   "start_url": "./index.html",
-  "scope": "./",
+  "scope": "./index.html",
   "display": "standalone",
   "display_override": ["standalone", "fullscreen"],
   "orientation": "portrait",
   "background_color": "#0c0f12",
   "theme_color": "#0c0f12",
   "categories": ["health", "fitness", "sports"],
+  "shortcuts": [
+    {
+      "name": "Panel-Ansicht",
+      "short_name": "Panel",
+      "description": "Aktuelle Übung mit Satzeingabe und Pausen-Timer",
+      "url": "./index.html#/panel",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
   "icons": [
     { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
